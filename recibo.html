@@ -8,7 +8,7 @@
   <style>
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { margin: 0; padding: 14px; color: #1f2937; font-size: 14px; background: #f3f4f6; }
-    .container { max-width: 580px; margin: 0 auto; background: #fff; padding: 18px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+    .container { max-width: 620px; margin: 0 auto; background: #fff; padding: 18px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
     h2 { margin: 0 0 12px; font-size: 17px; color: #111827; display: flex; justify-content: space-between; align-items: center; }
     .badge-fila { font-size: 12px; background: #e5e7eb; color: #374151; padding: 3px 8px; border-radius: 99px; font-weight: 600; }
     .header-grid {
@@ -23,12 +23,14 @@
       border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px; margin-bottom: 8px; background: #fafafa;
     }
     .item-title { font-weight: 700; color: #111827; margin-bottom: 6px; font-size: 12.5px; }
-    .item-row { display: grid; grid-template-columns: 2.3fr 0.7fr 1.1fr 1.1fr; gap: 6px; align-items: end; }
-    .item-row label { font-size: 11px; color: #4b5563; display: block; margin-bottom: 2px; }
-    .item-row input {
-      width: 100%; padding: 7px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13.5px;
+    .detalle-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+    .montos-grid { display: grid; grid-template-columns: 0.7fr 1.2fr 1.2fr; gap: 6px; align-items: end; }
+    .item-box label, .details-body label { font-size: 11px; color: #4b5563; display: block; margin-bottom: 2px; font-weight: 600; }
+    .item-box input, .item-box select, .details-body input, .details-body select {
+      width: 100%; padding: 7px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13.5px; background: #fff;
     }
-    .item-row input[readonly] { background: #e5e7eb; font-weight: 600; color: #111827; }
+    .item-box input[readonly], .details-body input[readonly] { background: #e5e7eb; font-weight: 600; color: #111827; }
+    .custom-desc { display: none; margin-bottom: 6px; }
 
     details { border: 1px solid #e5e7eb; border-radius: 7px; margin-bottom: 6px; background: #fff; }
     summary {
@@ -58,7 +60,7 @@
     .msg a { color: #15803d; font-weight: 700; word-break: break-all; }
 
     @media (max-width: 500px) {
-      .header-grid, .item-row { grid-template-columns: 1fr; }
+      .header-grid, .detalle-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -86,36 +88,22 @@
         <label>Email de envío</label>
         <input type="email" id="email" placeholder="correo@ejemplo.com">
       </div>
-      <div style="grid-column: span 2;">
+      <div>
         <label>Emitido por / Recibió *</label>
         <select id="recibio" onchange="limpiarMensaje()">
           <option value="" disabled selected>Seleccionar...</option>
         </select>
       </div>
-    </div>
-
-    <div class="item-box">
-      <div class="item-title">Ítem 1 (Principal)</div>
-      <div class="item-row">
-        <div>
-          <label>Descripción</label>
-          <input type="text" id="desc1" value="Seña/Inscripción ">
-        </div>
-        <div>
-          <label>Cant.</label>
-          <input type="text" inputmode="numeric" id="cant1" value="1" oninput="recalcular()">
-        </div>
-        <div>
-          <label>Subtotal ($)</label>
-          <input type="text" inputmode="numeric" id="sub1" placeholder="Ej: 450.000" oninput="recalcular()">
-        </div>
-        <div>
-          <label>Importe</label>
-          <input type="text" id="imp1" readonly value="$ 0">
-        </div>
+      <div>
+        <label>Fecha en que se recibió el pago *</label>
+        <input type="date" id="fechaPago" onchange="alCambiarFechaPago()">
       </div>
     </div>
 
+    <!-- ÍTEM 1 (Principal) -->
+    <div id="item1-container"></div>
+
+    <!-- ÍTEMS 2 Y 3 (Solapados) -->
     <div id="items-extra"></div>
 
     <div id="mensaje" class="msg"></div>
@@ -130,223 +118,419 @@
   </div>
 
   <script>
-    let CONFIG_LINK = {
+    // Link armado por la fórmula de "Lista completa":
+    //   recibo.html#dni=...&ap=APELLIDO&no=NOMBRE&em=EMAIL&p2=0|1&m=MONTO_SUGERIDO
+    // (también acepta el formato viejo #d=<base64> por si queda algún link antiguo)
+    const CONFIG = {
       u: "https://script.google.com/macros/s/AKfycbzwr7aEG4fO2ezSZ-XYHo86B31RexMV5tvjOblYL3AnYXOGK04ByG7exw2r_wVPjflLdw/exec",
-      fila: 0,
+      esPromo2BA: false,
+      montoSugerido: 0,
       emisores: [["FH", "Facundo Ho"], ["AZ", "Analia Zhang"], ["EH", "Esteban Hung"]]
     };
+    const MAX_ITEMS = 3; // filas de ítems de la plantilla (igual que MAX_ITEMS en EmitirRecibos.gs)
+    let idSolicitud = nuevoId();
 
-    (function cargarDesdeHash() {
+    function $(id) { return document.getElementById(id); }
+
+    function nuevoId() {
+      try { if (crypto.randomUUID) return crypto.randomUUID(); } catch (_) {}
+      return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+    }
+
+    function escaparHTML(t) {
+      return String(t == null ? "" : t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function guardarLocal(clave, valor) { try { localStorage.setItem(clave, valor); } catch (_) {} }
+    function leerLocal(clave) { try { return localStorage.getItem(clave) || ""; } catch (_) { return ""; } }
+
+    function crearCamposItemHTML(i) {
+      return `
+        <div class="detalle-grid">
+          <div>
+            <label>Detalle: Tipo</label>
+            <select id="tipoItem${i}" onchange="actualizarDetalleItem(${i})">
+              <option value="" disabled selected>Seleccionar tipo...</option>
+              <option value="Seña">Seña</option>
+              <option value="Pago parcial">Pago parcial</option>
+              <option value="Saldo">Saldo</option>
+              <option value="Ofrenda">Ofrenda</option>
+              <option value="PERSONALIZADO">Personalizado...</option>
+            </select>
+          </div>
+          <div>
+            <label>Detalle: Categoría</label>
+            <select id="catItem${i}" onchange="alCambiarCategoria(${i})">
+              <option value="" disabled selected>Seleccionar categoría...</option>
+              <option value="PROMO 1">PROMO 1</option>
+              <option value="PROMO 2">PROMO 2</option>
+              <option value="NORMAL">NORMAL</option>
+              <option value="PERSONALIZADO">Personalizado...</option>
+              <option value="OTRO" hidden>Otro</option>
+            </select>
+          </div>
+          <div>
+            <label>Medio de pago</label>
+            <select id="medio${i}" onchange="limpiarMensaje()">
+              <option value="" disabled selected>Seleccionar...</option>
+              <!-- Tiene que coincidir con MEDIOS_PAGO en EmitirRecibos.gs -->
+              <option value="Efectivo">Efectivo</option>
+              <option value="Transferencia">Transferencia</option>
+              <option value="Fanny">Fanny</option>
+            </select>
+          </div>
+        </div>
+        <div class="custom-desc" id="wrapCustom${i}">
+          <input type="text" id="customDesc${i}" placeholder="Escribí el detalle personalizado..." oninput="limpiarMensaje()">
+        </div>
+        <div class="montos-grid">
+          <div>
+            <label>Cant.</label>
+            <input type="text" inputmode="numeric" id="cant${i}" value="1" oninput="recalcular()">
+          </div>
+          <div>
+            <label>Subtotal ($)</label>
+            <input type="text" inputmode="numeric" id="sub${i}" placeholder="Ej: 450.000" oninput="recalcular()">
+          </div>
+          <div>
+            <label>Importe</label>
+            <input type="text" id="imp${i}" readonly value="$ 0">
+          </div>
+        </div>
+      `;
+    }
+
+    $("item1-container").innerHTML = `
+      <div class="item-box">
+        <div class="item-title">Ítem 1 (Principal)</div>
+        ${crearCamposItemHTML(1)}
+      </div>
+    `;
+    let htmlExtra = "";
+    for (let i = 2; i <= MAX_ITEMS; i++) {
+      htmlExtra += `
+        <details id="det${i}">
+          <summary>Ítem ${i} <span id="badge${i}" style="font-weight:400; color:#059669; font-size:12px;"></span></summary>
+          <div class="details-body">${crearCamposItemHTML(i)}</div>
+        </details>
+      `;
+    }
+    $("items-extra").innerHTML = htmlExtra;
+
+    // Solo estos tipos llevan categoría (PROMO 1 / PROMO 2 / NORMAL).
+    // Cualquier otro tipo (Ofrenda, Personalizado...) queda fijo en "Otro".
+    // Tiene que coincidir con TIPOS_INSCRIPCION en EmitirRecibos.gs
+    const TIPOS_INSCRIPCION = ["Seña", "Pago parcial", "Saldo"];
+    const LIMITE_PROMO1 = "2026-12-27"; // igual que LIMITE_PROMO1 en EmitirRecibos.gs
+    let categoria1Tocada = false;       // si la persona eligió la categoría del Ítem 1 a mano, no se pisa
+
+    function categoriaPorDefecto(i) {
+      return i === 1 ? categoriaSugeridaInicial() : "";
+    }
+
+    function actualizarDetalleItem(i) {
+      limpiarMensaje();
+      const t = $("tipoItem" + i).value;
+      const cat = $("catItem" + i);
+      if (t && TIPOS_INSCRIPCION.indexOf(t) === -1) {
+        cat.value = "OTRO";
+        cat.disabled = true;
+      } else {
+        cat.disabled = false;
+        if (cat.value === "OTRO") cat.value = categoriaPorDefecto(i);
+      }
+      const personalizado = t === "PERSONALIZADO" || cat.value === "PERSONALIZADO";
+      $("wrapCustom" + i).style.display = personalizado ? "block" : "none";
+      if (personalizado) $("customDesc" + i).focus();
+    }
+
+    function alCambiarCategoria(i) {
+      if (i === 1) categoria1Tocada = true;
+      actualizarDetalleItem(i);
+    }
+
+    function obtenerDescripcionItem(i) {
+      const t = $("tipoItem" + i).value;
+      const c = $("catItem" + i).value;
+      const custom = $("customDesc" + i).value.trim();
+      if (c === "OTRO") return t === "PERSONALIZADO" ? custom : t;
+      if (t === "PERSONALIZADO" && c === "PERSONALIZADO") return custom;
+      if (t === "PERSONALIZADO") return [custom, c].filter(Boolean).join(" - ");
+      if (c === "PERSONALIZADO") return [t, custom].filter(Boolean).join(" - ");
+      return [t, c].filter(Boolean).join(" - ");
+    }
+
+    function hoyISO() {
+      const d = new Date();
+      return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    }
+
+    // La categoría sugerida depende de CUÁNDO se recibió el pago, no de cuándo se emite el recibo
+    function categoriaSugeridaInicial() {
+      const fecha = $("fechaPago").value || hoyISO();
+      if (fecha < LIMITE_PROMO1) return "PROMO 1";
+      return CONFIG.esPromo2BA ? "PROMO 2" : "NORMAL";
+    }
+
+    function alCambiarFechaPago() {
+      limpiarMensaje();
+      const cat = $("catItem1");
+      if (!categoria1Tocada && !cat.disabled) cat.value = categoriaSugeridaInicial();
+    }
+
+    function leerDatosDelLink() {
+      // Los datos vienen después de "#" (o después de "?", por si algún programa cambia el link)
+      const hash = (window.location.hash || "").replace(/^#/, "");
+      const query = (window.location.search || "").replace(/^\?/, "");
+      const texto = hash || query;
+      if (!texto) return null;
+      const params = new URLSearchParams(texto);
+
+      if (params.has("d")) { // formato viejo (base64)
+        const b64 = params.get("d").replace(/-/g, "+").replace(/_/g, "/");
+        const d = JSON.parse(decodeURIComponent(escape(atob(b64))));
+        return { dni: d.dni, apellido: d.apellido, nombre: d.nombre, email: d.email, p2: !!d.esPromo2BA, monto: 0 };
+      }
+      return {
+        dni: params.get("dni") || "",
+        apellido: params.get("ap") || "",
+        nombre: params.get("no") || "",
+        email: params.get("em") || "",
+        p2: params.get("p2") === "1",
+        monto: Number(String(params.get("m") || "").replace(/[^\d]/g, "")) || 0
+      };
+    }
+
+    (function inicializar() {
       try {
-        const hash = window.location.hash || "";
-        const match = hash.match(/[#&]d=([^&]+)/);
-        if (match) {
-          const b64 = match[1].replace(/-/g, "+").replace(/_/g, "/");
-          const jsonStr = decodeURIComponent(escape(atob(b64)));
-          const data = JSON.parse(jsonStr);
-          CONFIG_LINK = Object.assign(CONFIG_LINK, data);
-
-          document.getElementById("badgeFila").textContent = data.fila ? "Fila " + data.fila : "Manual";
-          document.getElementById("apellido").value = data.apellido || "";
-          document.getElementById("nombre").value = data.nombre || "";
-          document.getElementById("dni").value = data.dni || "";
-          document.getElementById("email").value = data.email || "";
+        const d = leerDatosDelLink();
+        if (d) {
+          CONFIG.esPromo2BA = d.p2;
+          CONFIG.montoSugerido = d.monto;
+          $("badgeFila").textContent = d.dni ? "DNI " + d.dni : "Manual";
+          $("apellido").value = d.apellido;
+          $("nombre").value = d.nombre;
+          $("dni").value = d.dni;
+          $("email").value = d.email;
         }
       } catch (e) {
         mostrarMensaje("error", "No se pudieron leer los datos del enlace. Podés completarlos manualmente.");
       }
 
-      const sel = document.getElementById("recibio");
-      (CONFIG_LINK.emisores || []).forEach(([cod, nom]) => {
+      const sel = $("recibio");
+      CONFIG.emisores.forEach(([cod, nom]) => {
         const opt = document.createElement("option");
         opt.value = cod;
         opt.textContent = nom;
         sel.appendChild(opt);
       });
+      const ultimoEmisor = leerLocal("ovc_emisor");
+      if (ultimoEmisor && CONFIG.emisores.some(([cod]) => cod === ultimoEmisor)) {
+        sel.value = ultimoEmisor;
+      }
+
+      $("fechaPago").value = hoyISO();
+      $("fechaPago").max = hoyISO();
+      $("catItem1").value = categoriaSugeridaInicial();
+      if (CONFIG.montoSugerido > 0) {
+        $("sub1").value = CONFIG.montoSugerido.toLocaleString("es-AR");
+        recalcular();
+      }
+
+      // Pre-calentar el servidor de Apps Script en segundo plano
+      fetch(CONFIG.u, { mode: "no-cors" }).catch(() => {});
     })();
 
-    const contenedorExtra = document.getElementById("items-extra");
-    for (let i = 2; i <= 7; i++) {
-      contenedorExtra.innerHTML += `
-        <details id="det${i}">
-          <summary>Ítem ${i} <span id="badge${i}" style="font-weight:400; color:#059669; font-size:12px;"></span></summary>
-          <div class="details-body">
-            <div class="item-row">
-              <div>
-                <label>Descripción</label>
-                <input type="text" id="desc${i}" placeholder="Opcional (ej: Transporte / Cuota)">
-              </div>
-              <div>
-                <label>Cant.</label>
-                <input type="text" inputmode="numeric" id="cant${i}" value="1" oninput="recalcular()">
-              </div>
-              <div>
-                <label>Subtotal ($)</label>
-                <input type="text" inputmode="numeric" id="sub${i}" placeholder="0" oninput="recalcular()">
-              </div>
-              <div>
-                <label>Importe</label>
-                <input type="text" id="imp${i}" readonly value="$ 0">
-              </div>
-            </div>
-          </div>
-        </details>
-      `;
-    }
+    // Si la página ya estaba abierta (pasa mucho en el celular), al tocar otro link
+    // "🧾 Emitir" el navegador solo cambia lo que va después de "#" y no recarga:
+    // se fuerza la recarga para que se completen los datos de la persona nueva.
+    window.addEventListener("hashchange", () => window.location.reload());
 
     function formatearARS(valor) {
       return "$ " + Number(valor || 0).toLocaleString("es-AR");
     }
 
     function leerNumero(id) {
-      const soloDigitos = String(document.getElementById(id).value || "").replace(/[^\d]/g, "");
-      return Number(soloDigitos) || 0;
+      return Number(String($(id).value || "").replace(/[^\d]/g, "")) || 0;
     }
 
     function mostrarMensaje(tipo, htmlContenido) {
-      const el = document.getElementById("mensaje");
+      const el = $("mensaje");
       el.className = "msg " + tipo;
       el.innerHTML = htmlContenido;
     }
 
     function limpiarMensaje() {
-      const el = document.getElementById("mensaje");
+      const el = $("mensaje");
       el.className = "msg";
       el.innerHTML = "";
     }
 
     function recalcular() {
-      let totalGeneral = 0;
-      for (let i = 1; i <= 7; i++) {
-        const cant = leerNumero("cant" + i);
-        const sub = leerNumero("sub" + i);
-        const imp = cant * sub;
-        document.getElementById("imp" + i).value = formatearARS(imp);
-        totalGeneral += imp;
-        if (i >= 2) {
-          document.getElementById("badge" + i).textContent = imp > 0 ? "(" + formatearARS(imp) + ")" : "";
-        }
+      let total = 0;
+      for (let i = 1; i <= MAX_ITEMS; i++) {
+        const imp = leerNumero("cant" + i) * leerNumero("sub" + i);
+        $("imp" + i).value = formatearARS(imp);
+        // Comodidad: un ítem nuevo con monto toma el medio de pago del Ítem 1 (se puede cambiar)
+        if (i >= 2 && imp > 0 && !$("medio" + i).value && $("medio1").value) $("medio" + i).value = $("medio1").value;
+        total += imp;
+        if (i >= 2) $("badge" + i).textContent = imp > 0 ? "(" + formatearARS(imp) + ")" : "";
       }
-      document.getElementById("totalTexto").textContent = formatearARS(totalGeneral);
-      return totalGeneral;
+      $("totalTexto").textContent = formatearARS(total);
+      return total;
+    }
+
+    function limpiarItems() {
+      for (let i = 1; i <= MAX_ITEMS; i++) {
+        $("tipoItem" + i).value = "";
+        $("catItem" + i).disabled = false;
+        $("catItem" + i).value = categoriaPorDefecto(i);
+        $("customDesc" + i).value = "";
+        $("wrapCustom" + i).style.display = "none";
+        $("cant" + i).value = "1";
+        $("sub" + i).value = "";
+        $("medio" + i).value = "";
+        if (i >= 2) $("det" + i).open = false;
+      }
+      categoria1Tocada = false;
+      $("fechaPago").value = hoyISO();
+      $("fechaPago").max = hoyISO();
+      $("catItem1").value = categoriaSugeridaInicial();
+      recalcular();
+      limpiarMensaje();
+      idSolicitud = nuevoId();
+      const btn = $("btnGenerar");
+      btn.disabled = false;
+      btn.textContent = "Generar PDF";
     }
 
     function repetirMismaPersona() {
-      document.getElementById("desc1").value = "Seña/Inscripción ";
-      document.getElementById("cant1").value = "1";
-      document.getElementById("sub1").value = "";
-      for (let i = 2; i <= 7; i++) {
-        document.getElementById("desc" + i).value = "";
-        document.getElementById("cant" + i).value = "1";
-        document.getElementById("sub" + i).value = "";
-        document.getElementById("det" + i).open = false;
-      }
-      recalcular();
-      limpiarMensaje();
-      const btn = document.getElementById("btnGenerar");
-      btn.disabled = false;
-      btn.textContent = "Generar PDF";
-      document.getElementById("sub1").focus();
+      CONFIG.montoSugerido = 0; // el saldo ya cambió: el monto se escribe a mano
+      limpiarItems();
+      $("tipoItem1").focus();
     }
 
     function nuevoReciboEnBlanco() {
-      CONFIG_LINK.fila = 0;
+      CONFIG.esPromo2BA = false;
+      CONFIG.montoSugerido = 0;
       history.replaceState(null, "", window.location.pathname);
-      document.getElementById("badgeFila").textContent = "Manual";
-
-      document.getElementById("apellido").value = "";
-      document.getElementById("nombre").value = "";
-      document.getElementById("dni").value = "";
-      document.getElementById("email").value = "";
-
-      repetirMismaPersona();
-      document.getElementById("apellido").focus();
+      $("badgeFila").textContent = "Manual";
+      ["apellido", "nombre", "dni", "email"].forEach(id => $(id).value = "");
+      limpiarItems();
+      $("apellido").focus();
     }
 
     function enviarDatos() {
-      const selectRecibio = document.getElementById("recibio");
-      const codigoFirma = selectRecibio.value;
-
+      if (!$("tipoItem1").value) {
+        mostrarMensaje("error", "Elegí el Tipo en el Ítem 1 (Seña, Pago parcial, Saldo, Ofrenda o Personalizado).");
+        $("tipoItem1").focus();
+        return;
+      }
+      const codigoFirma = $("recibio").value;
       if (!codigoFirma) {
         mostrarMensaje("error", "Elegí quién emite el recibo en \"Emitido por / Recibió\".");
-        selectRecibio.focus();
+        $("recibio").focus();
         return;
       }
-
-      if (recalcular() <= 0) {
-        mostrarMensaje("error", "El total es $ 0. Escribí el monto en \"Subtotal\".");
-        document.getElementById("sub1").focus();
+      const fechaPago = $("fechaPago").value;
+      if (!fechaPago) {
+        mostrarMensaje("error", "Completá la fecha en que se recibió el pago.");
+        $("fechaPago").focus();
         return;
       }
-
-      const nombreRecibio = selectRecibio.options[selectRecibio.selectedIndex].text;
-      const btn = document.getElementById("btnGenerar");
-      btn.disabled = true;
-      btn.textContent = "Generando PDF...";
-      mostrarMensaje("info", "Generando comprobante y enviando email. No cierres esta pestaña...");
+      if (fechaPago > hoyISO()) {
+        mostrarMensaje("error", "La fecha de pago no puede ser posterior a hoy.");
+        $("fechaPago").focus();
+        return;
+      }
+      if (!$("apellido").value.trim() && !$("nombre").value.trim()) {
+        mostrarMensaje("error", "Completá el nombre de la persona.");
+        $("apellido").focus();
+        return;
+      }
 
       const items = [];
-      let totalGeneral = 0;
-
-      for (let i = 1; i <= 7; i++) {
-        const desc = document.getElementById("desc" + i).value.trim();
+      for (let i = 1; i <= MAX_ITEMS; i++) {
+        const desc = obtenerDescripcionItem(i);
         const cant = leerNumero("cant" + i);
         const sub = leerNumero("sub" + i);
-        const imp = cant * sub;
-
-        if (desc !== "" || sub > 0) {
-          totalGeneral += imp;
-          items.push({
-            desc: desc,
-            cant: String(cant),
-            subFormateado: formatearARS(sub),
-            impFormateado: formatearARS(imp)
-          });
-        } else {
-          items.push({ desc: "", cant: "", subFormateado: "", impFormateado: "" });
+        if (!desc && cant * sub === 0) continue; // ítem vacío
+        if (!desc) {
+          mostrarMensaje("error", "El Ítem " + i + " tiene monto pero no tiene detalle (Tipo / Categoría).");
+          if (i >= 2) $("det" + i).open = true;
+          $("tipoItem" + i).focus();
+          return;
         }
+        const medio = $("medio" + i).value;
+        if (cant * sub > 0 && !medio) {
+          mostrarMensaje("error", "Elegí el medio de pago del Ítem " + i + " (Efectivo, Transferencia o Fanny).");
+          if (i >= 2) $("det" + i).open = true;
+          $("medio" + i).focus();
+          return;
+        }
+        items.push({ desc: desc, cant: cant, sub: sub, medio: medio });
       }
 
+      const total = recalcular();
+      if (total <= 0) {
+        mostrarMensaje("error", "El total es $ 0. Escribí el monto en \"Subtotal\".");
+        $("sub1").focus();
+        return;
+      }
+
+      const tipoItem1 = $("tipoItem1").value;
+      const tipoPrincipal = (tipoItem1 === "PERSONALIZADO")
+        ? ($("customDesc1").value.trim().toUpperCase() || "OTRO")
+        : tipoItem1.toUpperCase();
+
+      guardarLocal("ovc_emisor", codigoFirma);
+
       const payload = {
-        fila: CONFIG_LINK.fila || 0,
-        email: document.getElementById("email").value.trim(),
-        apellido: document.getElementById("apellido").value.trim(),
-        nombre: document.getElementById("nombre").value.trim(),
-        dni: document.getElementById("dni").value.trim(),
+        idSolicitud: idSolicitud, // el mismo id en los reintentos: el servidor no duplica el recibo
+        tipo: tipoPrincipal,
+        categoriaSeleccionada: $("catItem1").value,
+        email: $("email").value.trim(),
+        apellido: $("apellido").value.trim(),
+        nombre: $("nombre").value.trim(),
+        dni: $("dni").value.trim(),
         codigoFirma: codigoFirma,
-        recibio: nombreRecibio,
-        items: items,
-        totalFormateado: formatearARS(totalGeneral)
+        fechaPago: fechaPago, // AAAA-MM-DD
+        items: items
       };
 
-      fetch(CONFIG_LINK.u, {
-        method: "POST",
-        body: JSON.stringify(payload)
-      })
-        .then(res => res.json())
-        .then(data => {
-          if (data.ok) {
-            const nombreActual = document.getElementById("nombre").value.trim() || "esta persona";
-            const botonMismaPersona = CONFIG_LINK.fila > 1
-              ? "<button type='button' class='btn-nuevo' onclick='repetirMismaPersona()'>+ Otro recibo para " + nombreActual + " (Fila " + CONFIG_LINK.fila + ")</button>"
-              : "";
+      const btn = $("btnGenerar");
+      btn.disabled = true;
+      btn.textContent = "Generando PDF...";
+      mostrarMensaje("info", "Generando comprobante y enviando email... (puede tardar unos 20 segundos)");
 
-            mostrarMensaje(
-              "ok",
-              "✅ <strong>Comprobante " + data.nro + " emitido y enviado.</strong><br>" +
-              "PDF: <a href='" + data.url + "' target='_blank'>Abrir comprobante PDF ↗</a>" +
-              botonMismaPersona +
-              "<button type='button' class='btn-nuevo' style='background:#4b5563;' onclick='nuevoReciboEnBlanco()'>+ Nuevo recibo en blanco (otra persona)</button>"
-            );
-            btn.textContent = "Emitido ✓";
-          } else {
-            throw new Error(data.error || "Error desconocido");
-          }
+      fetch(CONFIG.u, { method: "POST", body: JSON.stringify(payload) })
+        .then(res => res.text())
+        .then(texto => {
+          let data;
+          try { data = JSON.parse(texto); }
+          catch (_) { throw new Error("El servidor respondió algo inesperado. ¿Está publicada la última versión del Apps Script?"); }
+          if (!data.ok) throw new Error(data.error || "Error desconocido");
+
+          const nombreActual = $("nombre").value.trim() || "esta persona";
+          const tieneDni = !!$("dni").value.trim();
+          const aviso = data.aviso
+            ? "<br><span style='color:#92400e;'>⚠ " + escaparHTML(data.aviso) + "</span>"
+            : "";
+          mostrarMensaje(
+            "ok",
+            "✅ <strong>Comprobante " + escaparHTML(data.nro) + " emitido" + (data.emailEnviado ? " y enviado" : "") + ".</strong>" +
+            " Categoría: " + escaparHTML(data.categoria || "") + aviso + "<br>" +
+            "PDF: <a href='" + escaparHTML(data.url) + "' target='_blank' rel='noopener'>Abrir comprobante PDF ↗</a>" +
+            (tieneDni ? "<button type='button' class='btn-nuevo' onclick='repetirMismaPersona()'>+ Otro recibo para " + escaparHTML(nombreActual) + "</button>" : "") +
+            "<button type='button' class='btn-nuevo' style='background:#4b5563;' onclick='nuevoReciboEnBlanco()'>+ Nuevo recibo en blanco (otra persona)</button>"
+          );
+          btn.textContent = "Emitido ✓";
         })
         .catch(err => {
-          mostrarMensaje("error", "No se pudo generar: " + err.message);
+          // Se conserva idSolicitud: si el primer intento sí llegó, reintentar no duplica el recibo
+          mostrarMensaje("error", "No se pudo generar: " + escaparHTML(err.message));
           btn.disabled = false;
-          btn.textContent = "Generar PDF";
+          btn.textContent = "Reintentar";
         });
     }
   </script>
