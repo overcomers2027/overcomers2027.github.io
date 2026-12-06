@@ -118,11 +118,13 @@
   </div>
 
   <script>
-    // Link armado por la fórmula de "Lista completa":
+    // Link armado por la columna "Emitir" de RESUMEN (planilla LISTA COMPLETA):
     //   recibo.html#dni=...&ap=APELLIDO&no=NOMBRE&em=EMAIL&p2=0|1&m=MONTO_SUGERIDO
     // (también acepta el formato viejo #d=<base64> por si queda algún link antiguo)
     const CONFIG = {
-      u: "https://script.google.com/macros/s/AKfycbzwr7aEG4fO2ezSZ-XYHo86B31RexMV5tvjOblYL3AnYXOGK04ByG7exw2r_wVPjflLdw/exec",
+      // URL de la web app de recibos (Apps Script de LISTA COMPLETA > Implementar > termina en /exec).
+      // OJO: NO es la URL de Libro Teso (esa sigue siendo la de index.html y pago.html).
+      u: "https://script.google.com/macros/s/AKfycbw_ii3cnrppShZFqaq-3dx1rRJNSGghPTiqdD0_0gKtm2EdkjVoVoi2goxiX4a4AUmzwQ/exec",
       esPromo2BA: false,
       montoSugerido: 0,
       emisores: [["FH", "Facundo Ho"], ["AZ", "Analia Zhang"], ["EH", "Esteban Hung"]]
@@ -338,7 +340,7 @@
       }
 
       // Pre-calentar el servidor de Apps Script en segundo plano
-      fetch(CONFIG.u, { mode: "no-cors" }).catch(() => {});
+      if (/^https:\/\//.test(CONFIG.u)) fetch(CONFIG.u, { mode: "no-cors" }).catch(() => {});
     })();
 
     // Si la página ya estaba abierta (pasa mucho en el celular), al tocar otro link
@@ -421,6 +423,10 @@
     }
 
     function enviarDatos() {
+      if (!/^https:\/\/script\.google\.com\//.test(CONFIG.u)) {
+        mostrarMensaje("error", "Falta configurar la URL del servidor de recibos (CONFIG.u en recibo.html).");
+        return;
+      }
       if (!$("tipoItem1").value) {
         mostrarMensaje("error", "Elegí el Tipo en el Ítem 1 (Seña, Pago parcial, Saldo, Ofrenda o Personalizado).");
         $("tipoItem1").focus();
