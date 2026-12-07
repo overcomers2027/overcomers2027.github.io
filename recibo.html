@@ -98,6 +98,12 @@
         <label>Fecha en que se recibió el pago *</label>
         <input type="date" id="fechaPago" onchange="alCambiarFechaPago()">
       </div>
+      <div style="grid-column: 1 / -1;">
+        <label>Copias (CC) — separadas por coma. Vacío = sin copias</label>
+        <input type="text" id="cc" oninput="limpiarMensaje()" placeholder="ej: nombre@gmail.com, otro@gmail.com">
+        <span style="font-size:11px; color:#6b7280; display:block;">Se escriben una sola vez: este navegador las recuerda para los próximos recibos.</span>
+        <span style="font-size:11px; color:#6b7280;">Cada dirección cuenta para el límite diario de Gmail (100 por día).</span>
+      </div>
     </div>
 
     <!-- ÍTEM 1 (Principal) -->
@@ -127,7 +133,10 @@
       u: "https://script.google.com/macros/s/AKfycbw_ii3cnrppShZFqaq-3dx1rRJNSGghPTiqdD0_0gKtm2EdkjVoVoi2goxiX4a4AUmzwQ/exec",
       esPromo2BA: false,
       montoSugerido: 0,
-      emisores: [["FH", "Facundo Ho"], ["AZ", "Analia Zhang"], ["EH", "Esteban Hung"]]
+      emisores: [["FH", "Facundo Ho"], ["AZ", "Analia Zhang"], ["EH", "Esteban Hung"]],
+      // Copias (CC): NO poner mails acá. Este archivo es PÚBLICO en GitHub y los robots juntan mails para spam.
+      // Cada uno escribe las copias una vez en el recuadro y su navegador las recuerda (localStorage "ovc_cc").
+      copias: []
     };
     const MAX_ITEMS = 3; // filas de ítems de la plantilla (igual que MAX_ITEMS en EmitirRecibos.gs)
     let idSolicitud = nuevoId();
@@ -333,6 +342,7 @@
 
       $("fechaPago").value = hoyISO();
       $("fechaPago").max = hoyISO();
+      $("cc").value = leerLocal("ovc_cc") || CONFIG.copias.join(", ");
       $("catItem1").value = categoriaSugeridaInicial();
       if (CONFIG.montoSugerido > 0) {
         $("sub1").value = CONFIG.montoSugerido.toLocaleString("es-AR");
@@ -418,8 +428,28 @@
       history.replaceState(null, "", window.location.pathname);
       $("badgeFila").textContent = "Manual";
       ["apellido", "nombre", "dni", "email"].forEach(id => $(id).value = "");
+      $("cc").value = leerLocal("ovc_cc") || CONFIG.copias.join(", ");
       limpiarItems();
       $("apellido").focus();
+    }
+
+    // El recibo ya está emitido: el mail se pide aparte para no hacer esperar a quien emite.
+    // Si se cierra la página o falla, el mail queda "Pendiente" y se manda desde el menú de la planilla.
+    function pedirMail(nro) {
+      const pintar = (html) => { const el = $("estadoMail"); if (el) el.innerHTML = html; };
+      fetch(CONFIG.u, { method: "POST", body: JSON.stringify({ accion: "enviarMail", nro: nro }), keepalive: true })
+        .then(res => res.text())
+        .then(texto => {
+          const r = JSON.parse(texto);
+          if (r.ok && r.enviado) {
+            pintar("📧 Mail enviado." + (r.aviso ? " <span style='color:#92400e;'>⚠ " + escaparHTML(r.aviso) + "</span>" : ""));
+          } else {
+            pintar("<span style='color:#92400e;'>⚠ El mail quedó Pendiente" +
+              (r.aviso || r.error ? ": " + escaparHTML(r.aviso || r.error) : "") +
+              ". Mandalo desde la planilla: 🧾 Recibos > 📧 Enviar mails pendientes.</span>");
+          }
+        })
+        .catch(() => pintar("<span style='color:#92400e;'>⚠ No se pudo confirmar el mail. Revisá la columna Mail: si dice Pendiente, mandalo desde 🧾 Recibos > 📧 Enviar mails pendientes.</span>"));
     }
 
     function enviarDatos() {
@@ -447,6 +477,13 @@
       if (fechaPago > hoyISO()) {
         mostrarMensaje("error", "La fecha de pago no puede ser posterior a hoy.");
         $("fechaPago").focus();
+        return;
+      }
+      const copias = $("cc").value.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+      const copiasMal = copias.filter(x => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+      if (copiasMal.length) {
+        mostrarMensaje("error", "Revisá las copias (CC): " + escaparHTML(copiasMal.join(", ")));
+        $("cc").focus();
         return;
       }
       if (!$("apellido").value.trim() && !$("nombre").value.trim()) {
@@ -490,12 +527,14 @@
         : tipoItem1.toUpperCase();
 
       guardarLocal("ovc_emisor", codigoFirma);
+      if (copias.length) guardarLocal("ovc_cc", copias.join(", ")); // vaciarlo para UN recibo no borra lo recordado
 
       const payload = {
         idSolicitud: idSolicitud, // el mismo id en los reintentos: el servidor no duplica el recibo
         tipo: tipoPrincipal,
         categoriaSeleccionada: $("catItem1").value,
         email: $("email").value.trim(),
+        cc: copias.join(", "), // copias de ESTE recibo ("" = sin copias)
         apellido: $("apellido").value.trim(),
         nombre: $("nombre").value.trim(),
         dni: $("dni").value.trim(),
@@ -522,15 +561,19 @@
           const aviso = data.aviso
             ? "<br><span style='color:#92400e;'>⚠ " + escaparHTML(data.aviso) + "</span>"
             : "";
+          const lineaMail = data.mail === "pendiente"
+            ? "<br><span id='estadoMail'>📧 Enviando el mail...</span>"
+            : "";
           mostrarMensaje(
             "ok",
             "✅ <strong>Comprobante " + escaparHTML(data.nro) + " emitido" + (data.emailEnviado ? " y enviado" : "") + ".</strong>" +
-            " Categoría: " + escaparHTML(data.categoria || "") + aviso + "<br>" +
+            " Categoría: " + escaparHTML(data.categoria || "") + aviso + lineaMail + "<br>" +
             "PDF: <a href='" + escaparHTML(data.url) + "' target='_blank' rel='noopener'>Abrir comprobante PDF ↗</a>" +
             (tieneDni ? "<button type='button' class='btn-nuevo' onclick='repetirMismaPersona()'>+ Otro recibo para " + escaparHTML(nombreActual) + "</button>" : "") +
             "<button type='button' class='btn-nuevo' style='background:#4b5563;' onclick='nuevoReciboEnBlanco()'>+ Nuevo recibo en blanco (otra persona)</button>"
           );
           btn.textContent = "Emitido ✓";
+          if (data.mail === "pendiente") pedirMail(data.nro);
         })
         .catch(err => {
           // Se conserva idSolicitud: si el primer intento sí llegó, reintentar no duplica el recibo
